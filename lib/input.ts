@@ -10,7 +10,7 @@ export type ParsedInput =
 
 function mintInParams(url: URL): string | null {
   for (const value of url.searchParams.values()) {
-    const decoded = decodeURIComponent(value).trim();
+    const decoded = value.trim(); // URLSearchParams already decodes query values.
     if (isMintAddress(decoded)) return decoded;
   }
   return null;

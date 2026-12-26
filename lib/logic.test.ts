@@ -659,3 +659,19 @@ test("profile chips name each CoinGecko field", () => {
   assert.equal(profile?.chips.find((chip) => chip.id === "twitter")?.state, "missing");
   assert.equal(view.worst.find((item) => item.id === "profile")?.fix, profile?.fix);
 });
+
+test("input links ignore unrelated query values containing a percent sign", () => {
+  const mint = SOL_MINT;
+  assert.deepEqual(
+    interpretInput(`https://www.geckoterminal.com/solana/tokens/${mint}?discount=10%25`),
+    { type: "mint", mint },
+  );
+  assert.deepEqual(
+    interpretInput("https://www.coingecko.com/en/coins/solana?q=%25"),
+    { type: "coin", id: "solana" },
+  );
+  assert.deepEqual(
+    interpretInput(`https://www.coingecko.com/en/search?address=%20${mint}`),
+    { type: "mint", mint },
+  );
+});
