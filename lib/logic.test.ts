@@ -10,6 +10,7 @@ import { RISKY_EXAMPLE_MINT } from "./examples";
 import { clientIp } from "./http";
 import { classifyHolders } from "./holders";
 import { metadataPda } from "./solana";
+import { buildReport } from "./report";
 import { parseInfo, parsePools } from "./parse";
 import { countedPools, withPoolActivity } from "./poolFacts";
 import { buildChecks, buildGates, scoreChecks } from "./checks";
@@ -674,4 +675,65 @@ test("input links ignore unrelated query values containing a percent sign", () =
     interpretInput(`https://www.coingecko.com/en/search?address=%20${mint}`),
     { type: "mint", mint },
   );
+});
+
+test("does not pass the lookalike check after an incomplete lookup", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.COINGECKO_DEMO_API_KEY;
+  const globalState = globalThis as unknown as { __tokenDoctor?: unknown };
+  const originalState = globalState.__tokenDoctor;
+  process.env.COINGECKO_DEMO_API_KEY = "test-key";
+  try {
+    const cases = [
+      { mode: "complete", expected: "pass" },
+      { mode: "name search fails", expected: "unavailable" },
+      { mode: "symbol search fails", expected: "unavailable" },
+      { mode: "coin lookup fails", expected: "unavailable" },
+      { mode: "lookalike found", expected: "warn" },
+    ];
+    for (const { mode, expected } of cases) {
+      delete globalState.__tokenDoctor;
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = new URL(String(input));
+        if (url.hostname !== "api.coingecko.com") return Response.json({ result: { value: null } });
+        if (url.pathname.endsWith("/pools")) return Response.json({ data: [] });
+        if (url.pathname.includes("/onchain/")) {
+          return Response.json({ data: { attributes: { name: "Example Token", symbol: "EXT" } } });
+        }
+        if (url.pathname.endsWith("/search")) {
+          const query = url.searchParams.get("query");
+          if (mode === "name search fails" && query === "Example Token") return new Response(null, { status: 500 });
+          if (mode === "lookalike found" && query === "Example Token") return new Response(null, { status: 500 });
+          if (mode === "symbol search fails" && query === "EXT") return new Response(null, { status: 500 });
+          if (mode === "coin lookup fails" || mode === "lookalike found") {
+            return Response.json({
+              coins: [
+                { id: "first-token", name: "Example Token", symbol: "EXT" },
+                { id: "second-token", name: "Example Token", symbol: "EXT" },
+              ],
+            });
+          }
+          return Response.json({ coins: [] });
+        }
+        if (url.pathname.endsWith("/coins/first-token")) {
+          if (mode === "coin lookup fails") return new Response(null, { status: 500 });
+          return Response.json({ id: "first-token", name: "Example Token", symbol: "EXT", platforms: { solana: SOL_MINT } });
+        }
+        if (url.pathname.endsWith("/coins/second-token")) {
+          return Response.json({ id: "second-token", name: "Example Token", symbol: "EXT", platforms: {} });
+        }
+        return new Response(null, { status: 404 });
+      }) as typeof fetch;
+      const report = await buildReport(JUPITER_MINT, { countSlot: false });
+      const check = report.checks.find((item) => item.id === "lookalikes");
+      assert.equal(check?.status, expected, mode);
+      assert.equal(check?.weight, expected === "unavailable" ? 0 : 6, mode);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.COINGECKO_DEMO_API_KEY;
+    else process.env.COINGECKO_DEMO_API_KEY = originalKey;
+    if (originalState === undefined) delete globalState.__tokenDoctor;
+    else globalState.__tokenDoctor = originalState;
+  }
 });

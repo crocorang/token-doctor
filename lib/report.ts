@@ -136,7 +136,8 @@ async function findLookalikes(
     })
     .slice(0, 4);
 
-  if (candidates.length === 0) return { state: "ok", items: [] };
+  const searchFailed = searches.some((result) => !result.ok);
+  if (candidates.length === 0) return { state: searchFailed ? "error" : "ok", items: [] };
   const coins = await Promise.all(candidates.map((hit) => fetchCoin(hit.id)));
   if (coins.every((result) => !result.ok)) {
     return { state: coins.some((result) => !result.ok && result.error === "rate") ? "rate" : "error", items: [] };
@@ -154,6 +155,10 @@ async function findLookalikes(
       solscanUrl: solscanToken(coin.data.solana).href,
       marketCap: candidates.find((hit) => hit.id === coin.data.id)?.marketCap ?? null,
     });
+  }
+  if (items.length === 0) {
+    if (coins.some((result) => !result.ok && result.error === "rate")) return { state: "rate", items };
+    if (searchFailed || coins.some((result) => !result.ok)) return { state: "error", items };
   }
   return { state: "ok", items };
 }
